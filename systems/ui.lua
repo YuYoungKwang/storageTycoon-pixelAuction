@@ -86,7 +86,7 @@ function Ui:drawButton(rect, label, enabled, hovered)
     love.graphics.printf(label, rect.x, rect.y + math.floor(rect.h * 0.28), rect.w, "center")
 end
 
-function Ui:drawTooltip(lines, mx, my)
+function Ui:drawTooltip(lines, mx, my, screenW, screenH)
     if not lines or #lines == 0 then
         return
     end
@@ -104,7 +104,8 @@ function Ui:drawTooltip(lines, mx, my)
     local boxW = maxW + pad * 2
     local boxH = #lines * lineH + pad * 2
 
-    local sw, sh = love.graphics.getWidth(), love.graphics.getHeight()
+    local sw = screenW or love.graphics.getWidth()
+    local sh = screenH or love.graphics.getHeight()
     local x = clamp(mx + 14, 8, sw - boxW - 8)
     local y = clamp(my + 14, 8, sh - boxH - 8)
 

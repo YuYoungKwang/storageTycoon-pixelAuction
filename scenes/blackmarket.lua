@@ -92,7 +92,7 @@ function BlackMarketScene:mousepressed(x, y, button)
 end
 
 function BlackMarketScene:draw()
-    local w, h = love.graphics.getWidth(), love.graphics.getHeight()
+    local w, h = self.game:getVirtualSize()
     local ui = self.game.ui
     ui:drawBackdrop(w, h)
     ui:drawRain()
@@ -141,7 +141,7 @@ function BlackMarketScene:draw()
         { id = "next", rect = { x = panel.x + 12, y = panel.y + panel.h - 40, w = panel.w - 24, h = 34 }, label = self:t("black.btn.endday") }
     }
 
-    local mx, my = love.mouse.getPosition()
+    local mx, my = self.game:getMouseVirtual()
     for _, btn in ipairs(self.buttons) do
         ui:drawButton(btn.rect, btn.label, true, ui:pointInRect(mx, my, btn.rect))
     end

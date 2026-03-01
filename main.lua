@@ -37,3 +37,9 @@ function love.wheelmoved(x, y)
         game:wheelmoved(x, y)
     end
 end
+
+function love.resize(w, h)
+    if game and game.resize then
+        game:resize(w, h)
+    end
+end

@@ -93,4 +93,17 @@ function Economy:getTopCategoryMoves(limit)
     return out
 end
 
+function Economy:getMaxCategorySwing()
+    local maxSwing = 0
+    for _, category in ipairs(self.categories) do
+        local today = self.categoryMultiplier[category] or 1.0
+        local yesterday = self.yesterdayMultiplier[category] or 1.0
+        local swing = math.abs(today - yesterday)
+        if swing > maxSwing then
+            maxSwing = swing
+        end
+    end
+    return maxSwing
+end
+
 return Economy

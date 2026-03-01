@@ -231,6 +231,95 @@ function StorageScene:clickAction(id)
     end
 end
 
+function StorageScene:buildActionButtons(right, costA, costR, costE)
+    local defs = {
+        { id = "appraise", label = self:t("storage.btn.appraise") },
+        { id = "restore", label = self:t("storage.btn.restore") },
+        { id = "markSale", label = self:t("storage.btn.mark_sale") },
+        { id = "markBlack", label = self:t("storage.btn.mark_black") },
+        { id = "upgradeA", label = self:t("storage.btn.up_a", formatMoney(costA)) },
+        { id = "upgradeR", label = self:t("storage.btn.up_r", formatMoney(costR)) },
+        { id = "tokenA", label = self:t("storage.btn.token_a") },
+        { id = "tokenR", label = self:t("storage.btn.token_r") },
+        { id = "expand", label = self:t("storage.btn.expand", formatMoney(costE)) }
+    }
+
+    local buttons = {}
+    local startX = right.x + 12
+    local startY = right.y + 42
+    local bottomReserve = 58
+    local availableH = right.h - (startY - right.y) - bottomReserve
+
+    local rowH = 34
+    local gap = 8
+    local cols = 1
+    local colGap = 10
+    local oneColNeeded = #defs * rowH + (#defs - 1) * gap
+
+    if oneColNeeded > availableH then
+        cols = 2
+        rowH = 32
+    end
+
+    local rows = math.ceil(#defs / cols)
+    local needed = rows * rowH + (rows - 1) * gap
+    if needed > availableH then
+        rowH = 28
+        gap = 4
+    end
+
+    local fullW = right.w - 24
+    local buttonW = cols == 1 and fullW or math.floor((fullW - colGap) / 2)
+
+    for i, def in ipairs(defs) do
+        local row = math.floor((i - 1) / cols)
+        local col = (i - 1) % cols
+        local rect = {
+            x = startX + col * (buttonW + colGap),
+            y = startY + row * (rowH + gap),
+            w = buttonW,
+            h = rowH
+        }
+        buttons[#buttons + 1] = {
+            id = def.id,
+            rect = rect,
+            label = def.label
+        }
+    end
+
+    buttons[#buttons + 1] = {
+        id = "toMarket",
+        rect = {
+            x = right.x + 12,
+            y = right.y + right.h - 46,
+            w = right.w - 24,
+            h = 34
+        },
+        label = self:t("storage.btn.market")
+    }
+
+    return buttons
+end
+
+function StorageScene:drawFeesHud(x, y, w, fee)
+    local ui = self.game.ui
+    ui:drawPanel({ x = x, y = y, w = w, h = 92 }, {
+        fill = { 0.06, 0.10, 0.16, 0.94 },
+        border = { 0.52, 0.74, 1.00, 0.92 },
+        radius = 7
+    })
+
+    love.graphics.setColor(0.88, 0.95, 1.0, 1)
+    love.graphics.print(self:t("hud.fees_rent", formatMoney(fee.rentFee)), x + 10, y + 10)
+    love.graphics.print(self:t("hud.fees_storage", formatMoney(fee.storageFee), fee.feePerItem), x + 10, y + 32)
+    love.graphics.print(self:t("hud.fees_total", formatMoney(fee.totalDue)), x + 10, y + 54)
+
+    if not fee.canPay then
+        love.graphics.setColor(1.0, 0.50, 0.50, 1)
+        love.graphics.printf(self:t("hud.fees_danger"), x + 10, y + 72, w - 16, "left")
+    end
+end
+
 function StorageScene:enter()
     self.selectedIndex = nil
     self.hoverIndex = nil
@@ -302,7 +391,7 @@ function StorageScene:mousepressed(x, y, button)
 end
 
 function StorageScene:draw()
-    local w, h = love.graphics.getWidth(), love.graphics.getHeight()
+    local w, h = self.game:getVirtualSize()
     local ui = self.game.ui
     ui:drawBackdrop(w, h)
     ui:drawRain()
@@ -311,6 +400,11 @@ function StorageScene:draw()
     local itemCount = #self.game.inventory
     local freeSlots = self.game:getFreeStorageSlots()
     local player = self.game.player
+    local fee = self.game:getTodayFeeEstimate()
+    local totalEstimatedValue = 0
+    for _, invItem in ipairs(self.game.inventory) do
+        totalEstimatedValue = totalEstimatedValue + self.game.storageSystem:getEstimatedValue(invItem)
+    end
 
     love.graphics.setColor(0.86, 0.94, 1.0, 1)
     love.graphics.print(self:t("storage.title"), 20, 18)
@@ -318,12 +412,15 @@ function StorageScene:draw()
     love.graphics.print(self:t("hud.money", formatMoney(player.money)), 210, 44)
     love.graphics.print(self:t("storage.capacity", itemCount, capacity, freeSlots), 460, 44)
     love.graphics.print(self:t("storage.levels", player.appraisalLevel, player.restorationLevel, player.skillTokens), 20, 68)
+    love.graphics.print(self:t("storage.estimated_total", formatMoney(totalEstimatedValue)), 460, 68)
     if player.blackMarketOpenToday then
         love.graphics.setColor(1.0, 0.74, 0.88, 1)
-        love.graphics.print(self:t("storage.black_open"), 560, 68)
+        love.graphics.print(self:t("storage.black_open"), 20, 92)
     end
 
-    local left = { x = 20, y = 98, w = 620, h = h - 126 }
+    self:drawFeesHud(w - 360, 12, 344, fee)
+
+    local left = { x = 20, y = 98, w = 730, h = h - 126 }
     ui:drawPanel(left)
     self.listRect = left
     self.rowsVisible = math.max(6, math.floor((left.h - 48) / 24))
@@ -337,11 +434,11 @@ function StorageScene:draw()
     local endIndex = math.min(#self.game.inventory, startIndex + self.rowsVisible - 1)
 
     self.hoverIndex = nil
-    local mx, my = love.mouse.getPosition()
+    local mx, my = self.game:getMouseVirtual()
     for i = startIndex, endIndex do
         local row = i - startIndex
-        local y = left.y + 34 + row * 24
-        local rect = { x = left.x + 10, y = y, w = left.w - 20, h = 22 }
+        local itemY = left.y + 34 + row * 24
+        local rect = { x = left.x + 10, y = itemY, w = left.w - 20, h = 22 }
         local item = self.game.inventory[i]
         local selected = (i == self.selectedIndex)
         local hovered = ui:pointInRect(mx, my, rect)
@@ -365,18 +462,20 @@ function StorageScene:draw()
         if item.markedForBlackMarket then
             flags = flags .. "[B] "
         end
+        local estimated = self.game.storageSystem:getEstimatedValue(item)
         local text = string.format(
-            "%s%s | %s | %s | %d%%",
+            "%s%s | %s | %s | %d%% | %s",
             flags,
             item.name,
             self:t("category." .. item.category),
             self:t("rarity." .. item.rarity),
-            item.condition
+            item.condition,
+            formatMoney(estimated)
         )
         love.graphics.printf(text, rect.x + 6, rect.y + 3, rect.w - 8, "left")
     end
 
-    local right = { x = 660, y = 98, w = w - 680, h = h - 126 }
+    local right = { x = 770, y = 98, w = w - 790, h = h - 126 }
     ui:drawPanel(right, {
         fill = { 0.05, 0.06, 0.10, 0.95 },
         border = { 0.46, 0.40, 0.88, 0.9 }
@@ -389,18 +488,7 @@ function StorageScene:draw()
     local costR = self.game.progression:getRestorationUpgradeCost(player.restorationLevel)
     local costE = self.game.progression:getStorageExpansionCost(player.expansionsPurchased)
 
-    self.buttons = {
-        { id = "appraise", rect = { x = right.x + 12, y = right.y + 42, w = right.w - 24, h = 34 }, label = self:t("storage.btn.appraise") },
-        { id = "restore", rect = { x = right.x + 12, y = right.y + 82, w = right.w - 24, h = 34 }, label = self:t("storage.btn.restore") },
-        { id = "markSale", rect = { x = right.x + 12, y = right.y + 122, w = right.w - 24, h = 34 }, label = self:t("storage.btn.mark_sale") },
-        { id = "markBlack", rect = { x = right.x + 12, y = right.y + 162, w = right.w - 24, h = 34 }, label = self:t("storage.btn.mark_black") },
-        { id = "upgradeA", rect = { x = right.x + 12, y = right.y + 214, w = right.w - 24, h = 34 }, label = self:t("storage.btn.up_a", formatMoney(costA)) },
-        { id = "upgradeR", rect = { x = right.x + 12, y = right.y + 254, w = right.w - 24, h = 34 }, label = self:t("storage.btn.up_r", formatMoney(costR)) },
-        { id = "tokenA", rect = { x = right.x + 12, y = right.y + 294, w = right.w - 24, h = 34 }, label = self:t("storage.btn.token_a") },
-        { id = "tokenR", rect = { x = right.x + 12, y = right.y + 334, w = right.w - 24, h = 34 }, label = self:t("storage.btn.token_r") },
-        { id = "expand", rect = { x = right.x + 12, y = right.y + 386, w = right.w - 24, h = 34 }, label = self:t("storage.btn.expand", formatMoney(costE)) },
-        { id = "toMarket", rect = { x = right.x + 12, y = right.y + right.h - 48, w = right.w - 24, h = 36 }, label = self:t("storage.btn.market") }
-    }
+    self.buttons = self:buildActionButtons(right, costA, costR, costE)
 
     for _, btn in ipairs(self.buttons) do
         ui:drawButton(btn.rect, btn.label, true, ui:pointInRect(mx, my, btn.rect))
@@ -416,7 +504,7 @@ function StorageScene:draw()
         love.graphics.printf(
             self:t("storage.appraising_time", math.max(0, self.appraisalTask.timer)),
             right.x + 12,
-            right.y + right.h - 84,
+            right.y + right.h - 78,
             right.w - 24,
             "left"
         )
@@ -438,15 +526,17 @@ function StorageScene:draw()
             hoverItem.name,
             self:t("storage.tip.category", self:t("category." .. hoverItem.category), self:t("rarity." .. hoverItem.rarity)),
             self:t("storage.tip.condition", hoverItem.condition),
+            self:t("storage.tip.estimated", formatMoney(self.game.storageSystem:getEstimatedValue(hoverItem))),
             self:t("storage.tip.market", today, yesterday, arrow),
             self:t("storage.tip.trend_state." .. trendKey),
             appLine,
-            restoreLine
+            restoreLine,
+            self:t("storage.tip.restored_count", hoverItem.restoredCount or 0)
         }
         if hoverItem.isAppraised then
             lines[#lines + 1] = self:t("storage.tip.appraised", formatMoney(hoverItem.appraisedValue))
         end
-        ui:drawTooltip(lines, mx, my)
+        ui:drawTooltip(lines, mx, my, w, h)
     end
 end
 

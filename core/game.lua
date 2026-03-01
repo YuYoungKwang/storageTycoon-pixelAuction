@@ -6,6 +6,7 @@ local NpcAI = require("systems.npcAI")
 local Progression = require("systems.progression")
 local StorageSystem = require("systems.storageSystem")
 local Ui = require("systems.ui")
+local RenderScale = require("systems.renderScale")
 
 local AuctionScene = require("scenes.auction")
 local StorageScene = require("scenes.storage")
@@ -70,7 +71,29 @@ function Game.new()
         targetNetWorth = 100000,
         baseStorageCapacity = 12,
         storageExpansionSize = 6,
-        rentFee = 200
+        rentFee = 200,
+        virtualW = 1280,
+        virtualH = 720,
+        auctionTiers = {
+            beginner = {
+                id = "beginner",
+                nameKey = "auction.tier_beginner",
+                estimateMult = 0.72,
+                riskBias = -1
+            },
+            intermediate = {
+                id = "intermediate",
+                nameKey = "auction.tier_intermediate",
+                estimateMult = 1.00,
+                riskBias = 0
+            },
+            advanced = {
+                id = "advanced",
+                nameKey = "auction.tier_advanced",
+                estimateMult = 1.28,
+                riskBias = 1
+            }
+        }
     }
 
     self.lang = "ko"
@@ -84,6 +107,7 @@ function Game.new()
     self.economy = Economy.new(ItemsData)
     self.npcAI = NpcAI.new(NpcData)
     self.ui = Ui.new()
+    self.renderScale = RenderScale.new(self.config.virtualW, self.config.virtualH)
 
     self.warehouseTemplates = WarehouseData
     self.inventory = {}
@@ -134,10 +158,28 @@ function Game:setupUIFont()
 end
 
 function Game:load()
-    love.window.setTitle("Neon Auction 30-Day Prototype")
+    love.window.setTitle("Storage Tycoon: Pixel Auction")
+    love.window.setMode(self.config.virtualW, self.config.virtualH, {
+        resizable = true,
+        minwidth = 640,
+        minheight = 360
+    })
     love.math.setRandomSeed(os.time())
     self:setupUIFont()
+    self:resize(love.graphics.getDimensions())
     self:resetRun()
+end
+
+function Game:resize(w, h)
+    self.renderScale:resize(w, h)
+end
+
+function Game:getVirtualSize()
+    return self.renderScale:getVirtualSize()
+end
+
+function Game:getMouseVirtual()
+    return self.renderScale:getMouseVirtual()
 end
 
 function Game:t(key, ...)
@@ -173,7 +215,9 @@ function Game:resetRun()
         restorationLevel = 1,
         expansionsPurchased = 0,
         skillTokens = 0,
-        blackMarketOpenToday = false
+        auctionTier = "beginner",
+        blackMarketOpenToday = false,
+        blackMarketOpenTomorrow = false
     }
     self.inventory = {}
     self.pendingChargebacks = {}
@@ -203,11 +247,52 @@ function Game:calculateNetWorth()
     return round(total)
 end
 
-function Game:recordNormalSale(item, price)
+function Game:getTodayFeeEstimate()
+    local feePerItem = self.progression:getFeePerItem(self.player.day)
+    local storageFee = #self.inventory * feePerItem
+    local rentFee = self.config.rentFee
+    local totalDue = storageFee + rentFee
+    return {
+        feePerItem = feePerItem,
+        storageFee = storageFee,
+        rentFee = rentFee,
+        totalDue = totalDue,
+        canPay = self.player.money >= totalDue
+    }
+end
+
+function Game:hasLegendaryInInventory()
+    for _, item in ipairs(self.inventory) do
+        if item.rarity == "legendary" then
+            return true
+        end
+    end
+    return false
+end
+
+function Game:calculateBlackMarketOpenChance(nextDay)
+    if nextDay <= 5 then
+        return 0, self.economy:getMaxCategorySwing()
+    end
+
+    local chance = 0.15
+    if self:hasLegendaryInInventory() then
+        chance = chance + 0.10
+    end
+
+    local maxSwing = self.economy:getMaxCategorySwing()
+    if maxSwing >= 0.25 then
+        chance = chance + 0.10
+    end
+
+    return clamp(chance, 0, 0.50), maxSwing
+end
+
+function Game:recordNormalSale(_, price)
     self.daySales.normal = self.daySales.normal + price
 end
 
-function Game:recordBlackSale(item, price)
+function Game:recordBlackSale(_, price)
     self.daySales.black = self.daySales.black + price
 end
 
@@ -249,14 +334,30 @@ function Game:addChargeback(item, amount)
     }
 end
 
-function Game:generateWarehousesForDay()
+function Game:getAuctionTierConfig(tierId)
+    local tiers = self.config.auctionTiers or {}
+    return tiers[tierId] or tiers.intermediate
+end
+
+function Game:setAuctionTier(tierId)
+    local cfg = self:getAuctionTierConfig(tierId)
+    self.player.auctionTier = cfg.id
+end
+
+function Game:getAuctionTierName(tierId)
+    local cfg = self:getAuctionTierConfig(tierId)
+    return self:t(cfg.nameKey or "auction.tier_intermediate")
+end
+
+function Game:generateWarehousesForDay(tierId)
+    local tier = self:getAuctionTierConfig(tierId or self.player.auctionTier)
     local count = love.math.random(3, 5)
     local out = {}
     for i = 1, count do
         local template = self.warehouseTemplates[love.math.random(1, #self.warehouseTemplates)]
-        local risk = clamp(template.riskLevel + love.math.random(-1, 1), 1, 5)
+        local risk = clamp(template.riskLevel + (tier.riskBias or 0) + love.math.random(-1, 1), 1, 5)
         local baseScale = 1 + (self.player.day - 1) * 0.035
-        local estimated = round(template.baseValueEstimate * baseScale * (0.90 + love.math.random() * 0.22))
+        local estimated = round(template.baseValueEstimate * baseScale * (tier.estimateMult or 1.0) * (0.90 + love.math.random() * 0.22))
 
         local warehouse = {
             id = string.format("D%02d-W%02d", self.player.day, i),
@@ -264,9 +365,11 @@ function Game:generateWarehousesForDay()
             baseValueEstimate = estimated,
             riskLevel = risk,
             hintList = template.hintList,
-            itemCountRange = template.itemCountRange
+            itemCountRange = template.itemCountRange,
+            tierId = tier.id
         }
-        -- Pre-generate lot contents so auction UI can enforce storage-slot blocking before bids.
+
+        -- Pre-generate lot contents so auction can validate storage space before bidding.
         local items, tokenDrop = self.itemGenerator:generateLot(warehouse, self.player.day)
         warehouse.items = items
         warehouse.skillTokenDrop = tokenDrop
@@ -275,9 +378,23 @@ function Game:generateWarehousesForDay()
     return out
 end
 
+function Game:regenerateTodayWarehouses(tierId)
+    self:setAuctionTier(tierId)
+    self.todayWarehouses = self:generateWarehousesForDay(self.player.auctionTier)
+    return self.todayWarehouses
+end
+
 function Game:startDay()
     self.daySales = { normal = 0, black = 0 }
-    self.todayWarehouses = self:generateWarehousesForDay()
+
+    if self.player.day <= 5 then
+        self.player.blackMarketOpenToday = false
+    else
+        self.player.blackMarketOpenToday = self.player.blackMarketOpenTomorrow
+    end
+    self.player.blackMarketOpenTomorrow = false
+
+    self.todayWarehouses = self:generateWarehousesForDay(self.player.auctionTier)
     self.todayRivals = self.npcAI:rollRivals()
     self.state:switch("auction", {
         warehouses = self.todayWarehouses,
@@ -321,10 +438,13 @@ function Game:resolveEndDay()
         randomEventText = self:t("event.none"),
         terminal = false,
         win = false,
-        reason = ""
+        reason = "",
+        blackMarketChance = 0,
+        blackMarketOpenTomorrow = false,
+        blackMarketSwing = 0
     }
 
-    -- Black market fake penalties are applied before fee checks.
+    -- Fake penalties are resolved before fee checks.
     if #self.pendingChargebacks > 0 then
         for _, cb in ipairs(self.pendingChargebacks) do
             summary.chargebackTotal = summary.chargebackTotal + cb.amount
@@ -335,11 +455,11 @@ function Game:resolveEndDay()
         self.pendingChargebacks = {}
     end
 
-    local feePerItem = self.progression:getFeePerItem(self.player.day)
-    summary.storageFee = #self.inventory * feePerItem
-    summary.totalFees = summary.storageFee + summary.rentFee
+    local feePreview = self:getTodayFeeEstimate()
+    summary.storageFee = feePreview.storageFee
+    summary.totalFees = feePreview.totalDue
 
-    -- Critical rule: if fees cannot be paid today, run ends immediately (no grace, no debt).
+    -- Critical rule: fee failure is immediate game over (no grace, no debt).
     if self.player.money < summary.totalFees then
         summary.terminal = true
         summary.win = false
@@ -375,14 +495,13 @@ function Game:resolveEndDay()
     if netWorth >= self.config.targetNetWorth then
         summary.terminal = true
         summary.win = true
-        summary.reason = ""
         summary.moneyAfter = self.player.money
         summary.netWorth = netWorth
         return summary
     end
 
-    self.player.day = self.player.day + 1
-    if self.player.day > self.config.maxDays then
+    local nextDay = self.player.day + 1
+    if nextDay > self.config.maxDays then
         summary.terminal = true
         summary.win = false
         summary.reason = self:t("reason.day30_fail")
@@ -391,9 +510,17 @@ function Game:resolveEndDay()
         return summary
     end
 
+    local chance, maxSwing = self:calculateBlackMarketOpenChance(nextDay)
+    local openTomorrow = nextDay > 5 and love.math.random() < chance
+    self.player.blackMarketOpenTomorrow = openTomorrow
+
+    summary.blackMarketChance = chance
+    summary.blackMarketOpenTomorrow = openTomorrow
+    summary.blackMarketSwing = maxSwing
+
     self.economy:updateForNextDay()
     self.storageSystem:clearAllMarks(self.inventory)
-    self.player.blackMarketOpenToday = self.player.day > 5 and love.math.random() < 0.20
+    self.player.day = nextDay
 
     summary.terminal = false
     summary.win = false
@@ -415,21 +542,29 @@ function Game:update(dt)
     if self.noticeTimer > 0 then
         self.noticeTimer = math.max(0, self.noticeTimer - dt)
     end
-    self.ui:update(dt, love.graphics.getWidth(), love.graphics.getHeight())
+    local vw, vh = self:getVirtualSize()
+    self.ui:update(dt, vw, vh)
     self.state:update(dt)
 end
 
 function Game:draw()
+    local vw, _ = self:getVirtualSize()
+    love.graphics.clear(0, 0, 0, 1)
+
+    self.renderScale:beginDraw()
     love.graphics.setFont(self.uiFont)
     self.state:draw()
+
     love.graphics.setColor(0.76, 0.86, 1.0, 0.95)
     love.graphics.print(self:t("hud.lang", self:getLanguageName()), 14, 8)
     if self.noticeTimer > 0 then
         love.graphics.setColor(0.08, 0.12, 0.20, 0.94)
-        love.graphics.rectangle("fill", love.graphics.getWidth() - 360, 8, 346, 28, 6, 6)
+        love.graphics.rectangle("fill", vw - 360, 8, 346, 28, 6, 6)
         love.graphics.setColor(0.88, 0.93, 1.0, 1)
-        love.graphics.printf(self.noticeText, love.graphics.getWidth() - 352, 14, 332, "center")
+        love.graphics.printf(self.noticeText, vw - 352, 14, 332, "center")
     end
+
+    self.renderScale:endDraw()
 end
 
 function Game:keypressed(key)
@@ -441,7 +576,11 @@ function Game:keypressed(key)
 end
 
 function Game:mousepressed(x, y, button)
-    self.state:mousepressed(x, y, button)
+    local vx, vy = self.renderScale:toVirtual(x, y)
+    if not self.renderScale:isVirtualPointInside(vx, vy) then
+        return
+    end
+    self.state:mousepressed(vx, vy, button)
 end
 
 function Game:wheelmoved(x, y)

@@ -88,11 +88,32 @@ function MarketScene:mousepressed(x, y, button)
     end
 end
 
+function MarketScene:drawFeesHud(x, y, w, fee)
+    local ui = self.game.ui
+    ui:drawPanel({ x = x, y = y, w = w, h = 92 }, {
+        fill = { 0.06, 0.10, 0.16, 0.94 },
+        border = { 0.52, 0.74, 1.00, 0.92 },
+        radius = 7
+    })
+
+    love.graphics.setColor(0.88, 0.95, 1.0, 1)
+    love.graphics.print(self:t("hud.fees_rent", formatMoney(fee.rentFee)), x + 10, y + 10)
+    love.graphics.print(self:t("hud.fees_storage", formatMoney(fee.storageFee), fee.feePerItem), x + 10, y + 32)
+    love.graphics.print(self:t("hud.fees_total", formatMoney(fee.totalDue)), x + 10, y + 54)
+
+    if not fee.canPay then
+        love.graphics.setColor(1.0, 0.50, 0.50, 1)
+        love.graphics.printf(self:t("hud.fees_danger"), x + 10, y + 72, w - 16, "left")
+    end
+end
+
 function MarketScene:draw()
-    local w, h = love.graphics.getWidth(), love.graphics.getHeight()
+    local w, h = self.game:getVirtualSize()
     local ui = self.game.ui
     ui:drawBackdrop(w, h)
     ui:drawRain()
+
+    local fee = self.game:getTodayFeeEstimate()
 
     love.graphics.setColor(0.88, 0.95, 1.0, 1)
     love.graphics.print(self:t("market.title"), 20, 20)
@@ -100,7 +121,9 @@ function MarketScene:draw()
     love.graphics.print(self:t("hud.money", formatMoney(self.game.player.money)), 210, 46)
     love.graphics.print(self:t("hud.networth", formatMoney(self.game:calculateNetWorth())), 460, 46)
 
-    local left = { x = 20, y = 88, w = w * 0.57, h = h - 120 }
+    self:drawFeesHud(w - 360, 12, 344, fee)
+
+    local left = { x = 20, y = 88, w = 730, h = h - 120 }
     ui:drawPanel(left)
     love.graphics.setColor(0.94, 0.97, 1.0, 1)
     love.graphics.print(self:t("market.marked_items"), left.x + 12, left.y + 10)
@@ -133,7 +156,7 @@ function MarketScene:draw()
         love.graphics.print(self:t("market.none_marked"), left.x + 14, left.y + 42)
     end
 
-    local right = { x = left.x + left.w + 20, y = 88, w = w - (left.x + left.w + 40), h = h - 120 }
+    local right = { x = 770, y = 88, w = w - 790, h = h - 120 }
     ui:drawPanel(right, {
         fill = { 0.05, 0.06, 0.10, 0.95 },
         border = { 0.48, 0.40, 0.90, 0.88 }
@@ -171,7 +194,7 @@ function MarketScene:draw()
         { id = "next", rect = { x = right.x + 12, y = right.y + right.h - 48, w = right.w - 24, h = 36 }, label = nextLabel }
     }
 
-    local mx, my = love.mouse.getPosition()
+    local mx, my = self.game:getMouseVirtual()
     for _, btn in ipairs(self.buttons) do
         ui:drawButton(btn.rect, btn.label, true, ui:pointInRect(mx, my, btn.rect))
     end

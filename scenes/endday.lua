@@ -9,7 +9,8 @@ function EndDayScene.new(game)
     return setmetatable({
         game = game,
         summary = nil,
-        buttons = {}
+        buttons = {},
+        fraudFlashTimer = 0
     }, EndDayScene)
 end
 
@@ -19,6 +20,17 @@ end
 
 function EndDayScene:enter(payload)
     self.summary = payload or {}
+    if (self.summary.chargebackTotal or 0) > 0 then
+        self.fraudFlashTimer = 0.5
+    else
+        self.fraudFlashTimer = 0
+    end
+end
+
+function EndDayScene:update(dt)
+    if self.fraudFlashTimer > 0 then
+        self.fraudFlashTimer = math.max(0, self.fraudFlashTimer - dt)
+    end
 end
 
 function EndDayScene:keypressed(key)
@@ -50,9 +62,37 @@ function EndDayScene:mousepressed(x, y, button)
     end
 end
 
+function EndDayScene:drawFraudPanel(panel, y, amount)
+    local ui = self.game.ui
+    local pulse = 0
+    if self.fraudFlashTimer > 0 then
+        pulse = math.abs(math.sin((0.5 - self.fraudFlashTimer) * 30))
+    end
+
+    local fillAlpha = 0.75 + pulse * 0.20
+    local borderAlpha = 0.85 + pulse * 0.15
+    local fraudRect = { x = panel.x + 14, y = y, w = panel.w - 28, h = 52 }
+    ui:drawPanel(fraudRect, {
+        fill = { 0.36, 0.06, 0.10, fillAlpha },
+        border = { 1.0, 0.46, 0.46, borderAlpha },
+        radius = 7
+    })
+
+    love.graphics.setColor(1.0, 0.86, 0.86, 1)
+    love.graphics.printf(
+        self:t("endday.fraud_panel", formatMoney(amount)),
+        fraudRect.x + 10,
+        fraudRect.y + 16,
+        fraudRect.w - 20,
+        "center"
+    )
+
+    return fraudRect.y + fraudRect.h + 12
+end
+
 function EndDayScene:draw()
     local s = self.summary or {}
-    local w, h = love.graphics.getWidth(), love.graphics.getHeight()
+    local w, h = self.game:getVirtualSize()
     local ui = self.game.ui
     ui:drawBackdrop(w, h)
     ui:drawRain()
@@ -67,6 +107,10 @@ function EndDayScene:draw()
     })
 
     local y = panel.y + 16
+    if (s.chargebackTotal or 0) > 0 then
+        y = self:drawFraudPanel(panel, y, s.chargebackTotal)
+    end
+
     local function line(text, color)
         if color then
             love.graphics.setColor(color)
@@ -88,6 +132,14 @@ function EndDayScene:draw()
     line(self:t("endday.money_after", formatMoney(s.moneyAfter or self.game.player.money)))
     line(self:t("endday.networth", formatMoney(s.netWorth or self.game:calculateNetWorth())))
     line(self:t("endday.random_event", s.randomEventText or self:t("event.none")))
+
+    if not s.terminal and (s.day or 0) < self.game.config.maxDays then
+        line(self:t(
+            "endday.black_tomorrow",
+            (s.blackMarketChance or 0) * 100,
+            s.blackMarketOpenTomorrow and self:t("endday.black_open") or self:t("endday.black_closed")
+        ))
+    end
 
     y = y + 12
     if s.terminal then
@@ -116,7 +168,8 @@ function EndDayScene:draw()
     self.buttons = {
         { rect = { x = panel.x + 14, y = panel.y + panel.h - 46, w = panel.w - 28, h = 34 }, label = label }
     }
-    local mx, my = love.mouse.getPosition()
+
+    local mx, my = self.game:getMouseVirtual()
     ui:drawButton(self.buttons[1].rect, label, true, ui:pointInRect(mx, my, self.buttons[1].rect))
 end
 

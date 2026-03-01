@@ -75,9 +75,19 @@ end
 
 function StorageSystem:appraiseItem(item)
     local risk = clamp(item.riskLevel or 1, 1, 5)
-    local variance = 0.20 + risk * 0.05
-    local low = 1.0 - variance
-    local high = 1.0 + variance
+    local baseHalfRange = 0.20
+    local riskExtra = (risk - 1) * 0.03
+
+    if (item.restoredCount or 0) > 0 then
+        -- Restoration acts as stability investment:
+        -- base variance -30%, risk variance -20%.
+        baseHalfRange = baseHalfRange * 0.70
+        riskExtra = riskExtra * 0.80
+    end
+
+    local halfRange = baseHalfRange + riskExtra
+    local low = 1.0 - halfRange
+    local high = 1.0 + halfRange
     local randFactor = low + love.math.random() * (high - low)
     local conditionMod = self.progression:conditionModifier(item.condition or 100)
     local value = round(item.baseValue * randFactor * conditionMod)
@@ -92,6 +102,7 @@ function StorageSystem:restoreItem(item)
     local gain = love.math.random(10, 30)
     item.condition = clamp((item.condition or 100) + gain, 0, 100)
     item.restorationNeeded = item.condition < 70
+    item.restoredCount = (item.restoredCount or 0) + 1
     return gain
 end
 
